@@ -59,6 +59,14 @@ import StatePanel from "../components/StatePanel";
 import { asApiError, resolveAuthenticatedApiAssetUrl } from "../utils/api/core.ts";
 const getArtistId = (artist: DiscoverCardArtist) => getArtistRecordId(artist);
 
+function discoverGreeting(hour = new Date().getHours()) {
+  if (hour < 5) return "Good night";
+  if (hour < 12) return "Good morning";
+  if (hour < 18) return "Good afternoon";
+  if (hour < 22) return "Good evening";
+  return "Good night";
+}
+
 const loadServerLayout = () => parseResponse(usersClient.me["discover-layout"].$get());
 const saveServerLayout = (layout: DiscoverSection[]) =>
   parseResponse(usersClient.me["discover-layout"].$patch({ json: { layout } }));
@@ -85,6 +93,8 @@ const SECTION_CARD_KINDS = new Map<
 function DiscoverPage() {
   useDocumentTitle("Discover");
   const { user: authUser, bootstrap, hasPermission } = useAuth();
+  const greeting = discoverGreeting();
+  const greetingName = authUser?.username ? `, ${authUser.username}` : "";
   const canManageServer = hasPermission("accessSettings");
   const { showSuccess, showError } = useToast();
   const newsConfigured = bootstrap?.newsConfigured === true;
@@ -728,7 +738,10 @@ function DiscoverPage() {
             <div className="artist-discover-hero__header">
               <div className="artist-discover-hero__title-wrap">
                 <div className="artist-discover-hero__title-row">
-                  <h1 className="page-title">Discover</h1>
+                  <h1 className="page-title">
+                    {greeting}
+                    {greetingName}
+                  </h1>
                   <DiscoveryStatusPill isUpdating updateProgressMessage={loadingMessage} />
                 </div>
               </div>
@@ -767,7 +780,10 @@ function DiscoverPage() {
           <div className="artist-discover-hero__header">
             <div className="artist-discover-hero__title-wrap">
               <div className="artist-discover-hero__title-row">
-                <h1 className="page-title">Discover</h1>
+                <h1 className="page-title">
+                  {greeting}
+                  {greetingName}
+                </h1>
                 <DiscoveryStatusPill
                   isUpdating={isUpdating}
                   updateProgressMessage={updateProgressMessage}
