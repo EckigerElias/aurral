@@ -31,6 +31,7 @@ type AudioEntry = {
 
 type PreloadEntry = {
   src: string;
+  node: HTMLAudioElement;
   loudness: Loudness | null;
 };
 
@@ -49,6 +50,16 @@ const IDLE_SNAPSHOT: AudioSnapshot = {
 const LEVELING_TARGET_LUFS = -14;
 const LOUDNESS_HEADER = "X-Aurral-Loudness";
 const HAVE_METADATA = 1;
+const CROSSFADE_SECONDS_DEFAULT = 4;
+const CROSSFADE_SECONDS_MIN = 1;
+const CROSSFADE_SECONDS_MAX = 12;
+
+function scheduleAnimationFrame(callback: (time: number) => void) {
+  if (typeof globalThis.requestAnimationFrame === "function") {
+    return globalThis.requestAnimationFrame(callback);
+  }
+  return globalThis.setTimeout(() => callback(performance.now()), 16);
+}
 
 export function levelingGain(lufs: number) {
   return Math.min(1, 10 ** ((LEVELING_TARGET_LUFS - lufs) / 20));
@@ -95,13 +106,18 @@ function fetchLoudness(src: string): Loudness {
 }
 
 export function createAudioEngine(createNode: () => HTMLAudioElement = () => new Audio()) {
-  const node = createNode();
+  let node = createNode();
   node.preload = "auto";
+  let crossfadeNode = createNode();
+  crossfadeNode.preload = "auto";
   let current: AudioEntry | null = null;
   let preloaded: PreloadEntry | null = null;
   let volume = 1;
   let muted = false;
   let leveling = true;
+  let crossfadeEnabled = false;
+  let crossfadeDuration = CROSSFADE_SECONDS_DEFAULT;
+  let crossfadeStarted = false;
   let snapshot: AudioSnapshot = IDLE_SNAPSHOT;
   let playAttempt = 0;
   const listeners = new Set<() => void>();
@@ -172,73 +188,120 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
     } catch {}
   };
 
-  node.addEventListener("loadstart", () => {
-    if (!current) return;
-    current.loading = true;
-    emit();
-  });
-  node.addEventListener("loadedmetadata", () => {
-    if (!current) return;
-    current.loaded = true;
-    seekToStart(current);
-    emit();
-  });
-  node.addEventListener("canplay", () => {
-    if (!current) return;
-    current.loaded = true;
-    current.loading = false;
-    emit();
-  });
-  node.addEventListener("playing", () => {
-    const entry = current;
-    if (!entry) return;
-    entry.loaded = true;
-    entry.loading = false;
-    entry.playing = true;
-    if (!entry.started) {
-      entry.started = true;
-      entry.handlers?.onStart?.();
+  const bindAudioNode = (audio: HTMLAudioElement) => {
+    audio.addEventListener("loadstart", () => {
+      if (audio !== node || !current) return;
+      current.loading = true;
+      emit();
+    });
+    audio.addEventListener("loadedmetadata", () => {
+      if (audio !== node || !current) return;
+      current.loaded = true;
+      seekToStart(current);
+      emit();
+    });
+    audio.addEventListener("canplay", () => {
+      if (audio !== node || !current) return;
+      current.loaded = true;
+      current.loading = false;
+      emit();
+    });
+    audio.addEventListener("playing", () => {
+      if (audio !== node) return;
+      const entry = current;
+      if (!entry) return;
+      entry.loaded = true;
+      entry.loading = false;
+      entry.playing = true;
+      if (!entry.started) {
+        entry.started = true;
+        entry.handlers?.onStart?.();
+      }
+      emit();
+    });
+    audio.addEventListener("pause", () => {
+      if (audio !== node || !current || audio.ended || !audio.paused) return;
+      current.playing = false;
+      current.wantsPlay = false;
+      emit();
+    });
+    audio.addEventListener("ended", () => {
+      if (audio !== node) return;
+      const entry = current;
+      if (!entry) return;
+      entry.playing = false;
+      entry.wantsPlay = false;
+      entry.handlers?.onEnd?.();
+      if (current === entry) emit();
+    });
+    audio.addEventListener("error", () => {
+      if (audio !== node) return;
+      const entry = current;
+      if (!entry) return;
+      entry.loading = false;
+      entry.playing = false;
+      entry.wantsPlay = false;
+      emit();
+      entry.handlers?.onLoadError?.(audio.error);
+    });
+    audio.addEventListener("timeupdate", () => {
+      if (audio !== node) return;
+      const entry = current;
+      if (!entry) return;
+      if (audio.seeking) entry.tracker.seeking();
+      else if (entry.tracker.update(audio.currentTime, audio.duration)) {
+        entry.handlers?.onPlayed?.();
+      }
+      if (
+        crossfadeEnabled &&
+        !crossfadeStarted &&
+        preloaded &&
+        Number.isFinite(audio.duration) &&
+        audio.duration - audio.currentTime <= crossfadeDuration
+      ) {
+        crossfadeStarted = true;
+        entry.handlers?.onEnd?.();
+      }
+    });
+    audio.addEventListener("seeking", () => {
+      if (audio === node) current?.tracker.seeking();
+    });
+    for (const event of ["waiting", "seeked", "durationchange"]) {
+      audio.addEventListener(event, () => {
+        if (audio === node) emit();
+      });
     }
-    emit();
-  });
-  node.addEventListener("pause", () => {
-    if (!current || node.ended || !node.paused) return;
-    current.playing = false;
-    current.wantsPlay = false;
-    emit();
-  });
-  node.addEventListener("ended", () => {
-    const entry = current;
-    if (!entry) return;
-    entry.playing = false;
-    entry.wantsPlay = false;
-    entry.handlers?.onEnd?.();
-    if (current === entry) emit();
-  });
-  node.addEventListener("error", () => {
-    const entry = current;
-    if (!entry) return;
-    entry.loading = false;
-    entry.playing = false;
-    entry.wantsPlay = false;
-    emit();
-    entry.handlers?.onLoadError?.(node.error);
-  });
-  node.addEventListener("timeupdate", () => {
-    const entry = current;
-    if (!entry) return;
-    if (node.seeking) entry.tracker.seeking();
-    else if (entry.tracker.update(node.currentTime, node.duration)) entry.handlers?.onPlayed?.();
-  });
-  node.addEventListener("seeking", () => current?.tracker.seeking());
-  for (const event of ["waiting", "seeked", "durationchange"]) {
-    node.addEventListener(event, emit);
-  }
+  };
+
+  bindAudioNode(node);
+  bindAudioNode(crossfadeNode);
 
   const discardPreload = () => {
     if (!preloaded) return;
     preloaded.loudness?.controller.abort();
+    preloaded.node.pause();
+    preloaded.node.removeAttribute("src");
+    preloaded.node.load();
     preloaded = null;
+  };
+
+  const fadeBetween = (from: HTMLAudioElement, to: HTMLAudioElement, targetVolume: number) => {
+    const startedAt = performance.now();
+    const fromVolume = from.volume;
+    const toVolume = targetVolume;
+    const animate = (now: number) => {
+      const progress = Math.min((now - startedAt) / (crossfadeDuration * 1000), 1);
+      from.volume = fromVolume * (1 - progress);
+      to.volume = toVolume * progress;
+      if (progress < 1 && node === to) {
+        scheduleAnimationFrame(animate);
+        return;
+      }
+      from.pause();
+      from.volume = volume;
+      to.volume = toVolume;
+    };
+    scheduleAnimationFrame(animate);
   };
 
   return {
@@ -264,8 +327,9 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
     }) {
       const upcoming = preloaded?.src === src ? preloaded : null;
       const loudness = upcoming?.loudness ?? null;
+      const shouldCrossfade = Boolean(upcoming && crossfadeStarted && current?.playing && autoplay);
       if (upcoming) upcoming.loudness = null;
-      discardPreload();
+      if (!shouldCrossfade) discardPreload();
       current?.loudness?.controller.abort();
       const entry: AudioEntry = {
         src,
@@ -280,7 +344,25 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
         loudness,
         tracker: createPlayTracker(),
       };
+      if (shouldCrossfade && upcoming) {
+        const previousNode = node;
+        node = upcoming.node;
+        crossfadeNode = previousNode;
+        current = entry;
+        preloaded = null;
+        crossfadeStarted = false;
+        requestLoudness(entry);
+        levelWhenKnown(entry);
+        node.muted = muted;
+        node.volume = 0;
+        if (!node.isConnected) document.body.append(node);
+        attemptPlay(entry);
+        fadeBetween(previousNode, node, volumeFor(entry));
+        emit();
+        return;
+      }
       current = entry;
+      crossfadeStarted = false;
       requestLoudness(entry);
       levelWhenKnown(entry);
       if (!node.isConnected) document.body.append(node);
@@ -294,7 +376,11 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
     preload(src: string) {
       if (!src || current?.src === src || preloaded?.src === src) return;
       discardPreload();
-      preloaded = { src, loudness: null };
+      crossfadeNode.src = src;
+      crossfadeNode.load();
+      crossfadeNode.volume = 0;
+      crossfadeNode.muted = muted;
+      preloaded = { src, node: crossfadeNode, loudness: null };
       requestLoudness(preloaded);
     },
     discardPreload,
@@ -342,6 +428,7 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
     setVolume(nextVolume: number) {
       volume = nextVolume;
       applyVolume();
+      if (preloaded) preloaded.node.volume = 0;
     },
     setLeveling(enabled: boolean) {
       leveling = enabled;
@@ -355,6 +442,14 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
     setMuted(nextMuted: boolean) {
       muted = nextMuted;
       node.muted = nextMuted;
+      if (preloaded) preloaded.node.muted = nextMuted;
+    },
+    setCrossfade(enabled: boolean) {
+      crossfadeEnabled = enabled;
+      if (!enabled) crossfadeStarted = false;
+    },
+    setCrossfadeDuration(seconds: number) {
+      crossfadeDuration = Math.min(Math.max(seconds, CROSSFADE_SECONDS_MIN), CROSSFADE_SECONDS_MAX);
     },
     unload() {
       discardPreload();
@@ -363,6 +458,9 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
       node.pause();
       node.removeAttribute("src");
       node.load();
+      crossfadeNode.pause();
+      crossfadeNode.removeAttribute("src");
+      crossfadeNode.load();
       emit();
     },
   };

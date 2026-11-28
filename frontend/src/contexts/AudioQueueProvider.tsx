@@ -77,6 +77,11 @@ const PASSIVE_ACTIONS = new Set([
   "SET_ERROR",
   "RESTORE_QUEUE",
 ]);
+const CROSSFADE_KEY = "aurral.player.crossfade";
+const CROSSFADE_DURATION_KEY = "aurral.player.crossfade-duration";
+const CROSSFADE_DURATION_DEFAULT = 4;
+const CROSSFADE_DURATION_MIN = 1;
+const CROSSFADE_DURATION_MAX = 12;
 
 const SHARED_AUDIO_KEYS: (string | null)[] = [SHARED_VOLUME_KEY, SHARED_MUTED_KEY];
 
@@ -144,17 +149,33 @@ function useSharedVolume() {
   return { ...audio, setVolume, setMuted };
 }
 
-function readFlag(key: string) {
+function readFlag(key: string, defaultValue = true) {
   try {
-    return window.localStorage.getItem(key) !== "false";
+    const value = window.localStorage.getItem(key);
+    return value == null ? defaultValue : value !== "false";
   } catch {
-    return true;
+    return defaultValue;
+  }
+}
+
+function readNumber(key: string, defaultValue: number, min: number, max: number) {
+  try {
+    const value = Number(window.localStorage.getItem(key));
+    return Number.isFinite(value) ? Math.min(Math.max(value, min), max) : defaultValue;
+  } catch {
+    return defaultValue;
   }
 }
 
 function writeFlag(key: string, enabled: boolean) {
   try {
     window.localStorage.setItem(key, String(enabled));
+  } catch {}
+}
+
+function writeNumber(key: string, value: number) {
+  try {
+    window.localStorage.setItem(key, String(value));
   } catch {}
 }
 
@@ -281,6 +302,15 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
   const { volume, muted, setVolume, setMuted } = useSharedVolume();
   const [autoplayEnabled, setAutoplayState] = useState(() => readFlag(AUTOPLAY_KEY));
   const [levelingEnabled, setLevelingState] = useState(() => readFlag(LEVELING_KEY));
+  const [crossfadeEnabled, setCrossfadeState] = useState(() => readFlag(CROSSFADE_KEY, false));
+  const [crossfadeDuration, setCrossfadeDurationState] = useState(() =>
+    readNumber(
+      CROSSFADE_DURATION_KEY,
+      CROSSFADE_DURATION_DEFAULT,
+      CROSSFADE_DURATION_MIN,
+      CROSSFADE_DURATION_MAX,
+    ),
+  );
   const autoplayRef = useRef(autoplayEnabled);
   autoplayRef.current = autoplayEnabled;
   const refillRef = useRef<{ entryId: string; queue: QueueEntry[] } | null>(null);
@@ -405,9 +435,26 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => engine.setLeveling(levelingEnabled), [engine, levelingEnabled]);
 
+  useEffect(() => engine.setCrossfade(crossfadeEnabled), [engine, crossfadeEnabled]);
+  useEffect(() => engine.setCrossfadeDuration(crossfadeDuration), [engine, crossfadeDuration]);
+
   const setLevelingEnabled = useCallback((enabled: boolean) => {
     setLevelingState(enabled);
     writeFlag(LEVELING_KEY, enabled);
+  }, []);
+
+  const setCrossfadeEnabled = useCallback((enabled: boolean) => {
+    setCrossfadeState(enabled);
+    writeFlag(CROSSFADE_KEY, enabled);
+  }, []);
+
+  const setCrossfadeDuration = useCallback((seconds: number) => {
+    const next = Math.min(
+      Math.max(Math.round(seconds), CROSSFADE_DURATION_MIN),
+      CROSSFADE_DURATION_MAX,
+    );
+    setCrossfadeDurationState(next);
+    writeNumber(CROSSFADE_DURATION_KEY, next);
   }, []);
 
   const toggleMute = useCallback(() => setMuted(!muted), [muted, setMuted]);
@@ -1089,6 +1136,10 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       setAutoplayEnabled,
       levelingEnabled,
       setLevelingEnabled,
+      crossfadeEnabled,
+      setCrossfadeEnabled,
+      crossfadeDuration,
+      setCrossfadeDuration,
       startRadio,
       playQueue,
       playTrack,
@@ -1118,6 +1169,10 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       setAutoplayEnabled,
       levelingEnabled,
       setLevelingEnabled,
+      crossfadeEnabled,
+      setCrossfadeEnabled,
+      crossfadeDuration,
+      setCrossfadeDuration,
       startRadio,
       updateQueueArtwork,
       queueNext,
