@@ -443,7 +443,14 @@ function SpotifyDetail() {
 
 export function ListeningSection() {
   const { user, hasPermission } = useAuth();
-  const { levelingEnabled, setLevelingEnabled } = useAudioQueue();
+  const {
+    levelingEnabled,
+    setLevelingEnabled,
+    crossfadeEnabled,
+    setCrossfadeEnabled,
+    crossfadeDuration,
+    setCrossfadeDuration,
+  } = useAudioQueue();
   const { history } = useListenHistory();
   const scrobbleStatus = useScrobbleStatus();
   const item = useSettingsItem();
@@ -480,6 +487,39 @@ export function ListeningSection() {
             checked={levelingEnabled}
             onChange={(event) => setLevelingEnabled(event.target.checked)}
           />
+        </SettingsRow>
+        <SettingsRow
+          label="Crossfade"
+          htmlFor="crossfade"
+          help="Crossfades the current track with the next track."
+        >
+          <PillToggle
+            id="crossfade"
+            aria-label="Crossfade"
+            checked={crossfadeEnabled}
+            onChange={(event) => setCrossfadeEnabled(event.target.checked)}
+          />
+        </SettingsRow>
+        <SettingsRow
+          label="Crossfade duration"
+          htmlFor="crossfade-duration"
+          help="How many seconds the tracks overlap."
+        >
+          <SettingsInput
+            id="crossfade-duration"
+            type="range"
+            min={1}
+            max={12}
+            step={1}
+            value={crossfadeDuration}
+            disabled={!crossfadeEnabled}
+            onChange={(event) => setCrossfadeDuration(Number(event.target.value))}
+            aria-label="Crossfade duration"
+            aria-valuetext={`${crossfadeDuration} seconds`}
+          />
+          <output htmlFor="crossfade-duration" className="settings-range-value">
+            {crossfadeDuration} s
+          </output>
         </SettingsRow>
       </SettingsGroup>
       <SettingsGroup

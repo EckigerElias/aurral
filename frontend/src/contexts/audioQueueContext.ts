@@ -37,6 +37,10 @@ export type AudioQueueValue = {
   setAutoplayEnabled: (enabled: boolean) => void;
   levelingEnabled: boolean;
   setLevelingEnabled: (enabled: boolean) => void;
+  crossfadeEnabled: boolean;
+  setCrossfadeEnabled: (enabled: boolean) => void;
+  crossfadeDuration: number;
+  setCrossfadeDuration: (seconds: number) => void;
   startRadio: (
     seed: RadioSeed,
     options: { label: string; first?: QueueTrackInput | null },

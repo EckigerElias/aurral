@@ -110,14 +110,14 @@ test("the active audio element stays mounted when the next track starts", () => 
   });
   active.start();
 
-  assert.equal(nodes.length, 1);
+  assert.equal(nodes.length, 2);
   assert.equal(active.src, "/api/tracks/second");
   assert.equal(active.playCalls, 2);
   assert.equal(firstStarted, 1);
   assert.equal(secondStarted, 1);
 });
 
-test("preloading the next track adds no audio element", () => {
+test("preloading the next track uses a second audio element", () => {
   const { engine, nodes } = setup();
 
   engine.load({
@@ -133,9 +133,31 @@ test("preloading the next track adds no audio element", () => {
 
   active.finish();
 
-  assert.equal(nodes.length, 1);
+  assert.equal(nodes.length, 2);
   assert.equal(active.src, "/api/tracks/second");
   assert.equal(active.playCalls, 2);
+});
+
+test("crossfades into a preloaded next track", () => {
+  const { engine, nodes } = setup();
+  engine.setCrossfade(true);
+  engine.setCrossfadeDuration(2);
+  engine.load({
+    src: "/api/tracks/first",
+    onEnd: () => engine.load({ src: "/api/tracks/second" }),
+  });
+  const active = nodes[0];
+  assert.ok(active);
+  active.start();
+  engine.preload("/api/tracks/second");
+  active.currentTime = 179;
+  active.dispatchEvent(new Event("timeupdate"));
+
+  const next = nodes[1];
+  assert.ok(next);
+  assert.equal(next.src, "/api/tracks/second");
+  assert.equal(next.playCalls, 1);
+  assert.equal(next.volume, 0);
 });
 
 test("the persistent element keeps normal pause, resume, seek, volume, and mute behavior", () => {
