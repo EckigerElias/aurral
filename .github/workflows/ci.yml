@@ -114,7 +114,7 @@ jobs:
       packages: write
       pull-requests: write
     env:
-      IMAGE: ghcr.io/${{ github.repository }}:pr-${{ github.event.number }}
+      IMAGE: ghcr.io/eckigerelias/aurral:pr-${{ github.event.number }}
       PREVIEW: >-
         ${{
           github.base_ref == 'main' &&
